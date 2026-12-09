@@ -181,6 +181,23 @@ def cmd_frame(args, cfg: Config) -> int:
     return 0
 
 
+def cmd_ble_scan(args, cfg: Config) -> int:
+    from . import ble_port
+
+    try:
+        bridges = asyncio.run(ble_port.scan())
+    except ble_port.BleError as exc:
+        print("Fehler: %s" % exc, file=sys.stderr)
+        return 1
+    if not bridges:
+        print("Keine BLE-USB-Bruecke gefunden (Bluetooth an? Bruecke in Reichweite?)")
+        return 1
+    print("BLE-USB-Bruecken (Slot 1 = Hub-Port 1 oder direkt, Slot 2 = Hub-Port 2):")
+    for address, name, rssi in bridges:
+        print("  port = ble://%s   %-20s %s dBm" % (address, name, rssi))
+    return 0
+
+
 def cmd_ports(args, cfg: Config) -> int:
     from .serial_link import SerialUnavailable, list_ports
 
@@ -382,6 +399,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     ports = subparsers.add_parser("ports", help="serielle Schnittstellen auflisten")
     ports.set_defaults(func=cmd_ports)
+
+    ble_scan = subparsers.add_parser(
+        "ble-scan", help="BLE-USB-Bruecken in Reichweite suchen (fuer port = ble://...)"
+    )
+    ble_scan.set_defaults(func=cmd_ble_scan)
 
     show = subparsers.add_parser("config", help="wirksame Konfiguration anzeigen")
     show.set_defaults(func=cmd_config)

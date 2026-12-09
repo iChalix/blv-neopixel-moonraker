@@ -1,0 +1,2 @@
+# nur fuer port = ble://... (BLE-USB-Bruecke, firmware/ble-usb-bridge im LCD-Repo)
+bleak>=0.21

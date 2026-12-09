@@ -66,6 +66,14 @@ if [ ! -d "$VENV_DIR" ]; then
 fi
 "${VENV_DIR}/bin/pip" install --upgrade pip >/dev/null
 "${VENV_DIR}/bin/pip" install -r "${SRC_DIR}/requirements.txt"
+# fuer port = ble://... (BLE-USB-Bruecke); ohne Bluetooth laeuft der Dienst auch so
+if ! "${VENV_DIR}/bin/pip" install -r "${SRC_DIR}/requirements-ble.txt"; then
+    echo "Hinweis: bleak nicht installiert - port = ble://... geht dann nicht."
+fi
+if getent group bluetooth >/dev/null && ! id -nG "$USER" | tr ' ' '\n' | grep -qx bluetooth; then
+    info "Benutzer ${USER} der Gruppe bluetooth hinzufuegen"
+    sudo usermod -aG bluetooth "$USER"
+fi
 
 # ---------------------------------------------------------------- dialout
 

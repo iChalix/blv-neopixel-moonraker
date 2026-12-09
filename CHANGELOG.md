@@ -13,6 +13,17 @@ beim Release einen datierten Abschnitt (siehe README, Abschnitt "Releases").
 
 ## [Unreleased]
 
+### Neu
+
+* `port = ble://AA:BB:CC:DD:EE:FF`: Der Nano haengt per USB an einer
+  BLE-USB-Bruecke (ESP32-S3, Firmware im moonraker-lcd-status-Repo unter
+  `firmware/ble-usb-bridge`) statt am Pi. Die Middleware setzt die Baudrate an
+  der Bruecke, verbindet nach einem Abbruch neu (Pause 5 s, verdoppelt bis 60 s)
+  und wartet ohne `reset_delay`, weil die Bruecke den Arduino nie zuruecksetzt.
+  Braucht das Python-Paket `bleak` (installiert `install.sh` mit, nicht aber das
+  Update ueber Moonraker).
+* `blv_neopixel ble-scan` listet die Bruecken in Reichweite mit ihrer Adresse.
+
 ## [1.2.2] - 2026-11-24
 
 ### Behoben

@@ -6,6 +6,7 @@ import configparser
 import os
 from dataclasses import dataclass, field
 
+from . import ble_port
 from . import protocol as protocol_module
 from .state import MAX_HEATERS, PrinterStatus
 
@@ -44,6 +45,14 @@ class SerialConfig:
     write_timeout: float = 2.0
     #: Ausgaben des Arduino (Debug-Build) mitloggen
     log_incoming: bool = False
+
+    @property
+    def ble(self):
+        """Adresse der BLE-USB-Bruecke bei ``port = ble://...``, sonst ``None``."""
+        try:
+            return ble_port.parse_address(self.port)
+        except ValueError as exc:
+            raise ConfigError("[serial] port: %s" % exc) from None
 
 
 @dataclass
@@ -129,7 +138,9 @@ class Config:
             "Konfiguration: %s" % self.source,
             "  Sketch    : %s" % self.protocol.label,
             "  Moonraker : %s" % self.moonraker.url,
-            "  Serial    : %s @ %d Baud" % (self.serial.port or "<nicht gesetzt>", self.serial.baudrate),
+            ("  Bluetooth : BLE-USB-Bruecke %s @ %d Baud" % (self.serial.ble, self.serial.baudrate))
+            if self.serial.ble
+            else "  Serial    : %s @ %d Baud" % (self.serial.port or "<nicht gesetzt>", self.serial.baudrate),
             "  Intervalle: aktiv %.2fs / idle %.2fs / min %.2fs"
             % (self.printer.interval_active, self.printer.interval_idle, self.printer.min_interval),
             "  Fortschritt: %s" % self.printer.progress_source,
@@ -302,6 +313,7 @@ def load(path: str = "") -> Config:
 
 
 def validate(cfg: Config) -> None:
+    cfg.serial.ble  # prueft ble://-Adressen
     if not cfg.heaters:
         raise ConfigError("mindestens ein [heater N]-Abschnitt wird benoetigt")
     if cfg.printer.min_interval <= 0:
