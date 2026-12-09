@@ -13,6 +13,8 @@ beim Release einen datierten Abschnitt (siehe README, Abschnitt "Releases").
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-09
+
 ### Neu
 
 * `port = ble://AA:BB:CC:DD:EE:FF`: Der Nano haengt per USB an einer
