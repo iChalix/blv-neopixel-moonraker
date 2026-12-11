@@ -13,6 +13,12 @@ beim Release einen datierten Abschnitt (siehe README, Abschnitt "Releases").
 
 ## [Unreleased]
 
+### Behoben
+
+* `port = ble://...`: Unter BlueZ meldete bleak die MTU nicht, die Daten gingen
+  deshalb in 20-Byte-Stuecken hinaus und jede Verbindung schrieb eine Warnung
+  ins Log. Jetzt wird die MTU abgefragt (bis 244 Byte pro Paket).
+
 ## [1.3.0] - 2026-12-09
 
 ### Neu

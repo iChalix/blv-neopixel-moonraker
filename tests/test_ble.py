@@ -127,6 +127,25 @@ class BlePortTest(unittest.IsolatedAsyncioTestCase):
         await port.drain()
         self.assertEqual([len(chunk) for chunk in bridge.rx], [20, 20, 1])
 
+    async def test_mtu_is_acquired_like_bluez(self):
+        # bleak unter BlueZ: mtu_size ist 23, bis _acquire_mtu lief
+        bridge = FakeBridge(mtu=247)
+        backend = mock.Mock(_mtu_size=None)
+
+        async def acquire():
+            backend._mtu_size = 247
+
+        backend._acquire_mtu = acquire
+        bridge._backend = backend
+        type(bridge).mtu_size = property(lambda self: 247 if backend._mtu_size else 23)
+        try:
+            port = await self.open(bridge)
+            port.write(b"y" * 300)
+            await port.drain()
+        finally:
+            del type(bridge).mtu_size
+        self.assertEqual([len(chunk) for chunk in bridge.rx], [244, 56])
+
     async def test_unplug_and_no_usb(self):
         bridge = FakeBridge()
         port = await self.open(bridge)

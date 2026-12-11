@@ -24,6 +24,7 @@ import asyncio
 import logging
 import re
 import socket
+import warnings
 
 LOGGER = logging.getLogger(__name__)
 
@@ -98,6 +99,23 @@ async def scan(timeout: float = 8.0) -> list:
     return sorted(bridges, key=lambda item: (item[1], item[0]))
 
 
+async def _query_mtu(client) -> int:
+    """ATT-MTU der Verbindung. Unter BlueZ kennt bleak sie erst nach
+    ``_acquire_mtu()`` (AcquireWrite) und meldet sonst 23 samt Warnung - dann
+    gingen die Daten in 20-Byte-Stuecken statt bis zu 244 Byte hinaus."""
+    backend = getattr(client, "_backend", None)
+    acquire = getattr(backend, "_acquire_mtu", None)
+    if acquire is not None and getattr(backend, "_mtu_size", 0) is None:
+        try:
+            await acquire()
+        except Exception as exc:  # noqa: BLE001 - dann eben mit 23 weiter
+            LOGGER.debug("MTU nicht ermittelt: %s", exc)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        mtu = getattr(client, "mtu_size", 23) or 23
+    return int(mtu)
+
+
 class BlePort:
     """Ein Slot der BLE-USB-Bruecke als Byte-Strom.
 
@@ -168,8 +186,7 @@ class BlePort:
             await client.start_notify(UUID_TX, self._on_data)
             await client.start_notify(UUID_CTRL, self._on_ctrl)
             self._on_status(bytes(await client.read_gatt_char(UUID_CTRL)))
-            mtu = getattr(client, "mtu_size", 23) or 23
-            self._chunk = max(20, min(int(mtu) - 3, 244))
+            self._chunk = max(20, min(await _query_mtu(client) - 3, 244))
             if self.status.get("baud") != str(self.baudrate):
                 await client.write_gatt_char(UUID_CTRL, b"BAUD %d" % self.baudrate, response=True)
             if not self.usb_present:
