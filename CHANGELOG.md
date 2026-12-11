@@ -13,6 +13,8 @@ beim Release einen datierten Abschnitt (siehe README, Abschnitt "Releases").
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-11
+
 ### Behoben
 
 * `port = ble://...`: Unter BlueZ meldete bleak die MTU nicht, die Daten gingen
