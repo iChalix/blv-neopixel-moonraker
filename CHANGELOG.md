@@ -13,6 +13,8 @@ beim Release einen datierten Abschnitt (siehe README, Abschnitt "Releases").
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-11
+
 ### Geaendert
 
 * `port = ble://...`: Der Nano an Hub-Port 2 oder 4 der BLE-USB-Bruecke ist
