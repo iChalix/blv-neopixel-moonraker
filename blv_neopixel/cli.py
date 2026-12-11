@@ -200,6 +200,13 @@ def cmd_ble_scan(args, cfg: Config) -> int:
     return 0
 
 
+def cmd_flash(args, cfg: Config) -> int:
+    from . import ble_flash
+
+    logging.getLogger().setLevel(logging.WARNING)
+    return ble_flash.run_cli(cfg.serial.ble, args.hexfile, args.baud, save=args.read)
+
+
 def cmd_ports(args, cfg: Config) -> int:
     from .serial_link import SerialUnavailable, list_ports
 
@@ -406,6 +413,20 @@ def build_parser() -> argparse.ArgumentParser:
         "ble-scan", help="BLE-USB-Bruecken in Reichweite suchen (fuer port = ble://...)"
     )
     ble_scan.set_defaults(func=cmd_ble_scan)
+
+    flash = subparsers.add_parser(
+        "flash", help="Sketch (HEX-Datei) ueber die BLE-USB-Bruecke hochladen; Dienst vorher stoppen"
+    )
+    flash.add_argument(
+        "hexfile", help="HEX-Datei ohne Bootloader (Arduino-IDE: Kompilierte Binaerdatei exportieren)"
+    )
+    flash.add_argument(
+        "--read", action="store_true", help="statt hochladen: Sketch des Arduinos in die Datei sichern"
+    )
+    flash.add_argument(
+        "--baud", type=int, default=0, help="Baudrate des Bootloaders (Standard: 115200, dann 57600)"
+    )
+    flash.set_defaults(func=cmd_flash)
 
     show = subparsers.add_parser("config", help="wirksame Konfiguration anzeigen")
     show.set_defaults(func=cmd_config)

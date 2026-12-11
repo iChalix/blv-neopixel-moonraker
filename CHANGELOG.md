@@ -13,6 +13,16 @@ beim Release einen datierten Abschnitt (siehe README, Abschnitt "Releases").
 
 ## [Unreleased]
 
+### Neu
+
+* **Sketch ueber die BLE-USB-Bruecke hochladen:** `blv_neopixel flash DATEI.hex`
+  spricht den Bootloader des Nanos (Optiboot oder alter Bootloader, STK500)
+  ueber Bluetooth an, schreibt und prueft den Sketch - kein Abstecken, kein
+  avrdude. `flash --read DATEI.hex` sichert vorher den alten Sketch.
+* `ble://`: Jeder Slot der Bruecke hat eine Sperrdatei; ein zweites Programm
+  auf demselben Slot (etwa `flash` bei laufendem Dienst) bricht mit einer
+  klaren Meldung ab, statt die Daten des anderen zu zerstoeren.
+
 ## [1.4.0] - 2026-12-11
 
 ### Geaendert

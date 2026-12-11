@@ -115,7 +115,11 @@ im LCD-Repo), traegt man statt des Ports die Adresse der Bruecke ein:
 `port = ble://C3:5A:12:34:56:79`, steckt der Nano an Hub-Port 2 oder 4 (Slot 2)
 `port = ble://C3:5A:12:34:56:79/2`. Teilt er sich die Bruecke mit dem
 Display-Nano, nutzen beide Dienste dieselbe Bluetooth-Verbindung. `ble-scan`
-zeigt die Bruecken in Reichweite.
+zeigt die Bruecken in Reichweite. Einen neuen Sketch laedt dann `flash
+DATEI.hex` ueber Bluetooth hoch (in der Arduino-IDE "Kompilierte Binaerdatei
+exportieren", Dienst vorher stoppen); `flash --read DATEI.hex` sichert den
+alten. Details im
+[Bruecken-README](https://github.com/iChalix/moonraker-lcd-status/tree/main/firmware/ble-usb-bridge#sketch-%C3%BCber-die-br%C3%BCcke-hochladen).
 
 `[heater N]` ordnet Klipper-Objekte den PrinterObjects des Sketches zu:
 `0` ist das Heizbett, `1` das erste Hotend, bis maximal `4`. Erlaubt ist
@@ -152,6 +156,8 @@ ueberschreiben.
 | `config` | wirksame Konfiguration und Hinweise anzeigen |
 | `ports` | serielle Schnittstellen auflisten |
 | `ble-scan` | BLE-USB-Bruecken in Reichweite suchen (fuer `port = ble://...`) |
+| `flash DATEI.hex` | Sketch ueber die BLE-USB-Bruecke hochladen (Dienst vorher stoppen) |
+| `flash --read DATEI.hex` | Sketch des Arduinos ueber die Bruecke sichern |
 | `selftest` | Rahmen gegen das nachgebaute Sketch pruefen, ohne Hardware |
 | `selftest --all` | dasselbe fuer **beide** Sketch-Versionen |
 | `simulate --preview` | alle Anzeigezustaende durchspielen, Ringe im Terminal |

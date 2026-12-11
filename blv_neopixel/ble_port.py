@@ -30,9 +30,16 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import re
 import socket
+import tempfile
 import warnings
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - nur unter Windows
+    fcntl = None
 
 LOGGER = logging.getLogger(__name__)
 
@@ -61,6 +68,9 @@ _ADDRESS = re.compile(r"^([0-9A-F]{2}(?::[0-9A-F]{2}){5})(?:/([0-9]+))?$")
 #: so lange nach dem Verbinden darauf warten, dass ein Arduino an der Bruecke steckt
 USB_WAIT = 10.0
 
+#: Sperrdateien: ein Slot gehoert immer nur einem Programm (Dienst oder ``flash``)
+LOCK_DIR = tempfile.gettempdir()
+
 
 class BleError(OSError):
     """BLE-Verbindung nicht aufzubauen oder verloren."""
@@ -72,6 +82,10 @@ class BleUnavailable(BleError):
 
 class NoUsbDevice(BleError):
     """Die Bruecke ist erreichbar, aber an ihr steckt kein Arduino."""
+
+
+class SlotBusy(BleError):
+    """Ein anderes Programm am Pi nutzt diesen Slot schon."""
 
 
 def parse_address(port: str):
@@ -202,6 +216,7 @@ class BlePort:
         self.address, self.slot = split_address(address)
         self._rx, self._tx, self._ctrl = slot_uuids(self.slot)
         self._lookup = client_factory is None
+        self._lock = None
         self.baudrate = baudrate
         self._connect_timeout = connect_timeout
         self._usb_wait = USB_WAIT if usb_wait is None else usb_wait
@@ -248,6 +263,7 @@ class BlePort:
         """
         if self._factory is None:
             raise BleUnavailable("Python-Paket 'bleak' fehlt - bitte 'pip install bleak'")
+        self._take_slot()
         loop = asyncio.get_running_loop()
         self.lost_reason = ""
         self.status = {}
@@ -290,6 +306,30 @@ class BlePort:
         self._queue = asyncio.Queue()
         self._writer = loop.create_task(self._write_loop())
         LOGGER.info("BLE-Bruecke verbunden: %s", self.describe())
+
+    def _take_slot(self) -> None:
+        """Sperrdatei des Slots halten, solange der Port offen ist. Zwei Programme
+        auf einem Slot (Dienst und ``flash``) wuerden sich die Daten zerstoeren."""
+        if fcntl is None or self._lock is not None:
+            return
+        path = os.path.join(LOCK_DIR, "ble-bruecke-%s-%d.lock" % (self.address.replace(":", ""), self.slot))
+        try:
+            handle = open(path, "a")
+        except OSError as exc:
+            LOGGER.debug("Sperrdatei %s: %s", path, exc)
+            return
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            handle.close()
+            raise SlotBusy("BLE %s Slot %d wird schon benutzt - laeuft der Dienst noch?"
+                           % (self.address, self.slot)) from None
+        self._lock = handle
+
+    def _release_slot(self) -> None:
+        lock, self._lock = self._lock, None
+        if lock is not None:
+            lock.close()
 
     # ------------------------------------------------------------------ Ereignisse
 
@@ -419,3 +459,4 @@ class BlePort:
                 await asyncio.wait_for(_detach(client, (self._tx, self._ctrl)), 5.0)
             except Exception as exc:  # noqa: BLE001
                 LOGGER.debug("BLE %s: Freigeben: %s", self.address, exc)
+        self._release_slot()
