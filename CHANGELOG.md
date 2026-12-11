@@ -13,6 +13,8 @@ beim Release einen datierten Abschnitt (siehe README, Abschnitt "Releases").
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-11
+
 ### Neu
 
 * **Sketch ueber die BLE-USB-Bruecke hochladen:** `blv_neopixel flash DATEI.hex`
