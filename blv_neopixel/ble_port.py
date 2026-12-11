@@ -1,13 +1,21 @@
 """Verbindung zur BLE-USB-Bruecke (ESP32-S3, firmware/ble-usb-bridge).
 
-``port = ble://AA:BB:CC:DD:EE:FF``: Der Arduino steckt nicht am Raspberry Pi,
-sondern per USB an einer ESP32-S3-Bruecke. Die reicht die Bytes ueber
-Bluetooth Low Energy durch (Dienst nach dem Muster des Nordic UART Service):
+``port = ble://AA:BB:CC:DD:EE:FF`` (Slot 1) oder ``ble://AA:BB:CC:DD:EE:FF/2``
+(Slot 2): Der Arduino steckt nicht am Raspberry Pi, sondern per USB an einer
+ESP32-S3-Bruecke. Die reicht die Bytes ueber Bluetooth Low Energy durch
+(Dienst nach dem Muster des Nordic UART Service), pro Slot mit eigenen
+Merkmalen:
 
 * RX   (schreiben): Bytes an den Arduino
 * TX   (Benachrichtigung): Bytes vom Arduino
 * CTRL (lesen/Benachrichtigung): ``usb=1 baud=57600 ...``; schreiben:
   ``BAUD n``, ``DTR 0|1``, ``RTS 0|1``, ``RESET``
+
+BLE erlaubt zwischen Pi und Bruecke nur eine Verbindung. Nutzen zwei Dienste
+je einen Slot (LCD und NeoPixel), teilen sie sich diese Verbindung ueber
+BlueZ: Wer zuerst kommt, baut sie auf, der andere haengt sich an. Beim
+Schliessen gibt ein Dienst nur seine Merkmale frei und trennt die Verbindung
+nicht, sonst risse er den anderen mit.
 
 :class:`BlePort` sieht nach aussen aus wie ein serieller Port: ``write`` puffert
 und kehrt sofort zurueck, empfangene Bytes liegen in einem Socket-Paar, dessen
@@ -37,14 +45,18 @@ SCHEME = "ble://"
 
 _BASE = "-b5a3-f393-e0a9-e50e24dcca9e"
 UUID_SERVICE = "6e400001" + _BASE
+#: Merkmale von Slot 1; Slot 2 hat 6e400102, 6e400103, 6e400110
 UUID_RX = "6e400002" + _BASE
 UUID_TX = "6e400003" + _BASE
 UUID_CTRL = "6e400010" + _BASE
 
-#: Geraetename der Bruecke: BLE-Bruecke-XXYY-1 bzw. -2 (Slot)
+#: Zahl der Slots einer Bruecke (Arduino direkt oder an Hub-Port 1/3 = Slot 1, Hub-Port 2/4 = Slot 2)
+SLOTS = 2
+
+#: Geraetename der Bruecke: BLE-Bruecke-XXYY
 NAME_PREFIX = "BLE-Bruecke"
 
-_ADDRESS = re.compile(r"^[0-9A-F]{2}(:[0-9A-F]{2}){5}$")
+_ADDRESS = re.compile(r"^([0-9A-F]{2}(?::[0-9A-F]{2}){5})(?:/([0-9]+))?$")
 
 #: so lange nach dem Verbinden darauf warten, dass ein Arduino an der Bruecke steckt
 USB_WAIT = 10.0
@@ -63,13 +75,28 @@ class NoUsbDevice(BleError):
 
 
 def parse_address(port: str):
-    """Geraeteadresse bei ``ble://...``, sonst ``None``. ``ValueError`` bei ungueltiger Adresse."""
+    """Adresse samt Slot bei ``ble://...`` (``"AA:..:FF"`` fuer Slot 1,
+    ``"AA:..:FF/2"`` fuer Slot 2), sonst ``None``. ``ValueError`` wenn ungueltig."""
     if not port.lower().startswith(SCHEME):
         return None
-    address = port[len(SCHEME):].strip("/").upper()
-    if not _ADDRESS.match(address):
-        raise ValueError("ungueltige BLE-Adresse %r (erwartet ble://AA:BB:CC:DD:EE:FF)" % port)
-    return address
+    match = _ADDRESS.match(port[len(SCHEME):].strip("/").upper())
+    slot = int(match.group(2) or 1) if match else 0
+    if not 1 <= slot <= SLOTS:
+        raise ValueError("ungueltige BLE-Adresse %r (erwartet ble://AA:BB:CC:DD:EE:FF "
+                         "oder ble://AA:BB:CC:DD:EE:FF/2)" % port)
+    return match.group(1) if slot == 1 else "%s/%d" % (match.group(1), slot)
+
+
+def split_address(spec: str):
+    """``"AA:..:FF/2"`` -> ``("AA:..:FF", 2)``; ohne Slot ist es Slot 1."""
+    address, _sep, slot = spec.partition("/")
+    return address.upper(), int(slot or 1)
+
+
+def slot_uuids(slot: int):
+    """``(RX, TX, CTRL)`` eines Slots (1 oder 2)."""
+    prefix = "6e40%02x" % (slot - 1)
+    return prefix + "02" + _BASE, prefix + "03" + _BASE, prefix + "10" + _BASE
 
 
 def parse_status(text: str) -> dict:
@@ -99,6 +126,53 @@ async def scan(timeout: float = 8.0) -> list:
     return sorted(bridges, key=lambda item: (item[1], item[0]))
 
 
+async def _bluez_device(address: str):
+    """Die Bruecke als ``BLEDevice`` aus der Geraeteliste von BlueZ, sonst ``None``.
+
+    Haelt schon ein anderer Dienst die Verbindung, wirbt die Bruecke nicht
+    mehr - bleaks Suche vor dem Verbinden faende sie dann nicht. Gekoppelte
+    Geraete stehen aber immer in der Liste von BlueZ; mit dem D-Bus-Pfad
+    verbindet bleak direkt bzw. haengt sich an die bestehende Verbindung.
+    """
+    try:
+        from bleak.backends.bluezdbus.manager import get_global_bluez_manager
+        from bleak.backends.device import BLEDevice
+
+        manager = await get_global_bluez_manager()
+        for path, props in manager._iter_device_props():  # noqa: SLF001
+            if str(props.get("Address", "")).upper() == address:
+                return BLEDevice(address, props.get("Alias"), {"path": path, "props": props})
+    except Exception as exc:  # noqa: BLE001 - kein BlueZ (z. B. macOS): normal suchen
+        LOGGER.debug("BlueZ-Geraeteliste nicht lesbar: %s", exc)
+    return None
+
+
+async def _detach(client, uuids) -> None:
+    """Die eigenen Merkmale freigeben, ohne die Verbindung zu trennen.
+
+    Unter BlueZ gibt bleak nur seine D-Bus-Verbindung frei; die BLE-Verbindung
+    bleibt fuer den anderen Slot bestehen (BlueZ trennt sie dabei nicht).
+    Andere Backends (und Testattrappen) werden normal getrennt.
+    """
+    backend = getattr(client, "_backend", None)
+    release = getattr(backend, "_release_bus", None)
+    if release is None or not hasattr(backend, "_cleanup_all"):
+        await client.disconnect()
+        return
+    for uuid in uuids:
+        try:
+            await client.stop_notify(uuid)
+        except Exception as exc:  # noqa: BLE001 - schon getrennt
+            LOGGER.debug("stop_notify %s: %s", uuid, exc)
+    # ohne das schickte bleaks Waechter beim Aufraeumen ein "Disconnect"
+    monitor = getattr(backend, "_disconnect_monitor_event", None)
+    if monitor is not None:
+        monitor.set()
+    backend._cleanup_all()  # noqa: SLF001
+    backend._is_connected = False  # noqa: SLF001
+    await release()
+
+
 async def _query_mtu(client) -> int:
     """ATT-MTU der Verbindung. Unter BlueZ kennt bleak sie erst nach
     ``_acquire_mtu()`` (AcquireWrite) und meldet sonst 23 samt Warnung - dann
@@ -124,7 +198,10 @@ class BlePort:
 
     def __init__(self, address: str, baudrate: int, connect_timeout: float = 15.0,
                  usb_wait: float = None, client_factory=None) -> None:
-        self.address = address
+        #: Adresse der Bruecke und Slot (aus ``"AA:..:FF"`` oder ``"AA:..:FF/2"``)
+        self.address, self.slot = split_address(address)
+        self._rx, self._tx, self._ctrl = slot_uuids(self.slot)
+        self._lookup = client_factory is None
         self.baudrate = baudrate
         self._connect_timeout = connect_timeout
         self._usb_wait = USB_WAIT if usb_wait is None else usb_wait
@@ -154,6 +231,8 @@ class BlePort:
 
     def describe(self) -> str:
         info = "BLE %s" % self.address
+        if self.slot != 1:
+            info += " Slot %d" % self.slot
         if self.usb_present and "port" in self.status:
             port = self.status["port"]
             info += ", USB %s" % ("direkt" if port == "0" else "Hub-Port %s" % port)
@@ -177,18 +256,19 @@ class BlePort:
         self._rsock, self._wsock = socket.socketpair()
         self._rsock.setblocking(False)
         self._wsock.setblocking(False)
-        client = self._factory(self.address, disconnected_callback=self._on_disconnect,
+        target = (await _bluez_device(self.address) if self._lookup else None) or self.address
+        client = self._factory(target, disconnected_callback=self._on_disconnect,
                                timeout=self._connect_timeout)
         self._client = client
         try:
             await asyncio.wait_for(client.connect(), self._connect_timeout + 5.0)
             # die Bruecke verlangt eine verschluesselte Verbindung (Kopplung)
-            await client.start_notify(UUID_TX, self._on_data)
-            await client.start_notify(UUID_CTRL, self._on_ctrl)
-            self._on_status(bytes(await client.read_gatt_char(UUID_CTRL)))
+            await client.start_notify(self._tx, self._on_data)
+            await client.start_notify(self._ctrl, self._on_ctrl)
+            self._on_status(bytes(await client.read_gatt_char(self._ctrl)))
             self._chunk = max(20, min(await _query_mtu(client) - 3, 244))
             if self.status.get("baud") != str(self.baudrate):
-                await client.write_gatt_char(UUID_CTRL, b"BAUD %d" % self.baudrate, response=True)
+                await client.write_gatt_char(self._ctrl, b"BAUD %d" % self.baudrate, response=True)
             if not self.usb_present:
                 try:
                     await asyncio.wait_for(asyncio.shield(self._usb_ready), self._usb_wait)
@@ -295,7 +375,7 @@ class BlePort:
         if not self.is_open:
             raise BleError(self.lost_reason or "nicht verbunden")
         try:
-            await self._client.write_gatt_char(UUID_CTRL, command.encode("ascii"), response=True)
+            await self._client.write_gatt_char(self._ctrl, command.encode("ascii"), response=True)
         except Exception as exc:  # noqa: BLE001
             raise BleError("Steuerbefehl %r: %s" % (command, exc)) from exc
 
@@ -307,7 +387,7 @@ class BlePort:
                     continue
                 for start in range(0, len(data), self._chunk):
                     await self._client.write_gatt_char(
-                        UUID_RX, data[start:start + self._chunk], response=False)
+                        self._rx, data[start:start + self._chunk], response=False)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001
@@ -336,6 +416,6 @@ class BlePort:
         self._wsock = self._rsock = None
         if client is not None:
             try:
-                await asyncio.wait_for(client.disconnect(), 5.0)
-            except Exception:  # noqa: BLE001
-                pass
+                await asyncio.wait_for(_detach(client, (self._tx, self._ctrl)), 5.0)
+            except Exception as exc:  # noqa: BLE001
+                LOGGER.debug("BLE %s: Freigeben: %s", self.address, exc)

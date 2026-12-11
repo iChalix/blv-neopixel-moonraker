@@ -111,8 +111,11 @@ object = extruder
 **Ohne USB-Kabel zum Pi:** Steckt der Nano an der BLE-USB-Bruecke (ein
 ESP32-S3, Firmware und Einrichtung in
 [firmware/ble-usb-bridge](https://github.com/iChalix/moonraker-lcd-status/tree/main/firmware/ble-usb-bridge)
-im LCD-Repo), traegt man statt des Ports die Adresse des Slots ein:
-`port = ble://C3:5A:12:34:56:7A`. `ble-scan` zeigt die Bruecken in Reichweite.
+im LCD-Repo), traegt man statt des Ports die Adresse der Bruecke ein:
+`port = ble://C3:5A:12:34:56:79`, steckt der Nano an Hub-Port 2 oder 4 (Slot 2)
+`port = ble://C3:5A:12:34:56:79/2`. Teilt er sich die Bruecke mit dem
+Display-Nano, nutzen beide Dienste dieselbe Bluetooth-Verbindung. `ble-scan`
+zeigt die Bruecken in Reichweite.
 
 `[heater N]` ordnet Klipper-Objekte den PrinterObjects des Sketches zu:
 `0` ist das Heizbett, `1` das erste Hotend, bis maximal `4`. Erlaubt ist

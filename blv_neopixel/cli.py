@@ -192,9 +192,11 @@ def cmd_ble_scan(args, cfg: Config) -> int:
     if not bridges:
         print("Keine BLE-USB-Bruecke gefunden (Bluetooth an? Bruecke in Reichweite?)")
         return 1
-    print("BLE-USB-Bruecken (Slot 1 = Hub-Port 1 oder direkt, Slot 2 = Hub-Port 2):")
+    print("BLE-USB-Bruecken:")
     for address, name, rssi in bridges:
-        print("  port = ble://%s   %-20s %s dBm" % (address, name, rssi))
+        print("  %s  %s dBm" % (name or address, rssi))
+        print("    port = ble://%s     Arduino direkt oder an Hub-Port 1/3" % address)
+        print("    port = ble://%s/2   Arduino an Hub-Port 2/4" % address)
     return 0
 
 

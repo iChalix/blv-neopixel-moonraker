@@ -13,6 +13,16 @@ beim Release einen datierten Abschnitt (siehe README, Abschnitt "Releases").
 
 ## [Unreleased]
 
+### Geaendert
+
+* `port = ble://...`: Der Nano an Hub-Port 2 oder 4 der BLE-USB-Bruecke ist
+  Slot 2 und wird als `port = ble://ADRESSE/2` eingetragen (Bruecken-Firmware
+  ab moonraker-lcd 1.18.0: eine Adresse, eigene Merkmale pro Slot). Teilt sich
+  der NeoPixel-Nano die Bruecke mit dem Display-Nano, nutzen beide Dienste
+  dieselbe Bluetooth-Verbindung; beim Schliessen gibt der Dienst nur seine
+  Merkmale frei, statt die Verbindung zu trennen.
+* `ble-scan` zeigt pro Bruecke die Eintraege fuer beide Slots.
+
 ## [1.3.1] - 2026-12-11
 
 ### Behoben

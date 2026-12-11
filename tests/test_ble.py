@@ -17,7 +17,7 @@ ADDRESS = "AA:BB:CC:DD:EE:02"
 class FakeBridge:
     """Nachbau der ESP32-S3-Bruecke; ``rx`` sammelt, was beim Arduino ankommt."""
 
-    def __init__(self, usb=True, baud=57600, mtu=23):
+    def __init__(self, usb=True, baud=57600, mtu=23, slot=1):
         self.usb = usb
         self.baud = baud
         self.mtu_size = mtu
@@ -26,6 +26,8 @@ class FakeBridge:
         self.notify = {}
         self.rx = []
         self.ctrl = []
+        self.stopped = []
+        self.uuid_rx, self.uuid_tx, self.uuid_ctrl = ble_port.slot_uuids(slot)
         self.connect_error = None
         self.write_error = None
         self.disconnected_callback = None
@@ -47,21 +49,24 @@ class FakeBridge:
     async def start_notify(self, uuid, callback):
         self.notify[uuid] = callback
 
+    async def stop_notify(self, uuid):
+        self.stopped.append(uuid)
+
     async def read_gatt_char(self, uuid):
-        assert uuid == ble_port.UUID_CTRL
+        assert uuid == self.uuid_ctrl
         return bytearray(self.status())
 
     async def write_gatt_char(self, uuid, data, response=False):
         if self.write_error:
             raise self.write_error
         data = bytes(data)
-        if uuid == ble_port.UUID_CTRL:
+        if uuid == self.uuid_ctrl:
             self.ctrl.append(data)
             if data.startswith(b"BAUD "):
                 self.baud = int(data[5:])
-            self.notify[ble_port.UUID_CTRL](None, bytearray(self.status()))
+            self.notify[self.uuid_ctrl](None, bytearray(self.status()))
             return
-        assert uuid == ble_port.UUID_RX
+        assert uuid == self.uuid_rx
         assert len(data) <= self.mtu_size - 3
         self.rx.append(data)
 
@@ -71,11 +76,11 @@ class FakeBridge:
         return b"usb=0 baud=%d" % self.baud
 
     def send(self, data):
-        self.notify[ble_port.UUID_TX](None, bytearray(data))
+        self.notify[self.uuid_tx](None, bytearray(data))
 
     def plug(self, present):
         self.usb = present
-        self.notify[ble_port.UUID_CTRL](None, bytearray(self.status()))
+        self.notify[self.uuid_ctrl](None, bytearray(self.status()))
 
     def drop(self):
         self.connected = False
@@ -242,3 +247,48 @@ class SerialLinkOverBleTest(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SlotTest(unittest.TestCase):
+    def test_slot_in_address(self):
+        self.assertEqual(ble_port.parse_address("ble://aa:bb:cc:dd:ee:01/2"), "AA:BB:CC:DD:EE:01/2")
+        self.assertEqual(ble_port.parse_address("ble://aa:bb:cc:dd:ee:01/1"), "AA:BB:CC:DD:EE:01")
+        for bad in ("ble://AA:BB:CC:DD:EE:01/3", "ble://AA:BB:CC:DD:EE:01/0", "ble://AA:BB:CC:DD:EE:01/x"):
+            with self.assertRaises(ValueError):
+                ble_port.parse_address(bad)
+        self.assertEqual(ble_port.split_address("AA:BB:CC:DD:EE:01/2"), ("AA:BB:CC:DD:EE:01", 2))
+        self.assertEqual(ble_port.split_address("AA:BB:CC:DD:EE:01"), ("AA:BB:CC:DD:EE:01", 1))
+
+    def test_slot_uuids(self):
+        self.assertEqual(ble_port.slot_uuids(1), (ble_port.UUID_RX, ble_port.UUID_TX, ble_port.UUID_CTRL))
+        rx, tx, ctrl = ble_port.slot_uuids(2)
+        self.assertEqual((rx[:8], tx[:8], ctrl[:8]), ("6e400102", "6e400103", "6e400110"))
+
+
+class SharedConnectionTest(unittest.IsolatedAsyncioTestCase):
+    async def test_slot_2_uses_its_own_characteristics(self):
+        bridge = FakeBridge(slot=2, baud=9600)
+        port = ble_port.BlePort("AA:BB:CC:DD:EE:01/2", 57600, client_factory=bridge.factory)
+        await port.open()
+        self.addAsyncCleanup(port.aclose)
+        self.assertEqual(bridge.address, "AA:BB:CC:DD:EE:01")
+        self.assertEqual(bridge.ctrl, [b"BAUD 57600"])
+        self.assertTrue(port.describe().startswith("BLE AA:BB:CC:DD:EE:01 Slot 2, USB"))
+        port.write(b"x" * 5)
+        await port.drain()
+        self.assertEqual(bridge.rx, [b"x" * 5])
+
+    async def test_close_keeps_the_link_under_bluez(self):
+        # der andere Slot nutzt dieselbe Verbindung: nur freigeben, nicht trennen
+        bridge = FakeBridge()
+        backend = mock.Mock(_mtu_size=23, _disconnect_monitor_event=asyncio.Event())
+        backend._release_bus = mock.AsyncMock()
+        bridge._backend = backend
+        port = ble_port.BlePort(ADDRESS, 57600, client_factory=bridge.factory)
+        await port.open()
+        await port.aclose()
+        self.assertTrue(bridge.connected)
+        self.assertEqual(sorted(bridge.stopped), sorted(ble_port.slot_uuids(1)[1:]))
+        self.assertTrue(backend._disconnect_monitor_event.is_set())
+        backend._cleanup_all.assert_called_once()
+        backend._release_bus.assert_awaited_once()
